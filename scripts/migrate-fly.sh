@@ -46,34 +46,63 @@ echo "Running migrations in a one-off Machine (region: $REGION)..."
 # production on 2026-09-02: exit_code=0 in the Machine's own event log
 # while flyctl reported "timeout ... to reach 'started'").
 #
-# --detach skips that unreliable wait. We then use `machine wait`, which
-# checks the Machine's *current* state (and returns immediately if it's
-# already there) instead of watching for a transition — so a Machine that
-# finished before we even got here still passes. Waiting for "destroyed"
-# specifically (not "stopped") avoids racing the --rm cleanup, which
-# follows within milliseconds of exit.
+# --detach is meant to skip that wait, but it doesn't always: on
+# 2026-09-22 `machine run --detach` itself still polled for "started" and
+# timed out after 5 minutes — even though the Machine it launched had
+# already run the migration (exit_code=0) and been destroyed within 17
+# seconds. That's the same api.machines.dev polling flakiness
+# .github/workflows/deploy.yml's `verify_deployed()` already works around
+# for the app Machine, just hitting this one-off Machine instead. So we
+# don't trust this command's exit code — we capture its output (which
+# prints the Machine ID before any such timeout), then verify the
+# Machine's *actual* state below regardless of how this call exited.
+set +e
 RUN_OUTPUT="$("$FLY_BIN" machine run "$IMAGE" "migrate" \
   --app "$FLY_APP_NAME" \
   --region "$REGION" \
   --rm \
-  --detach 2>&1)" || { echo "$RUN_OUTPUT" >&2; exit 1; }
+  --detach 2>&1)"
+set -e
 echo "$RUN_OUTPUT"
 
 MACHINE_ID="$(echo "$RUN_OUTPUT" | grep -oE 'Machine ID: [0-9a-f]+' | head -1 | awk '{print $NF}')"
 if [ -z "$MACHINE_ID" ]; then
-  echo "Could not determine the migration Machine's ID from 'flyctl machine run' output." >&2
+  echo "Could not determine the migration Machine's ID from 'flyctl machine run' output — the launch itself appears to have failed." >&2
   exit 1
 fi
 
+# Try the cheap path first: this returns immediately if the Machine is
+# already destroyed, and usually is. Its own failure (including the false
+# negative described above) isn't fatal — the retry loop below checks
+# real state regardless of whether this observed it correctly.
 echo "Waiting for migration Machine $MACHINE_ID to finish (up to 5m)..."
-"$FLY_BIN" machine wait "$MACHINE_ID" --app "$FLY_APP_NAME" --state destroyed --wait-timeout 5m
+"$FLY_BIN" machine wait "$MACHINE_ID" --app "$FLY_APP_NAME" --state destroyed --wait-timeout 5m || \
+  echo "machine wait didn't confirm completion (possibly the same polling flakiness) — verifying real state directly instead."
 
-STATUS_OUTPUT="$("$FLY_BIN" machine status "$MACHINE_ID" --app "$FLY_APP_NAME" 2>&1 || true)"
+# Verify against the Machine's actual state/event log rather than trusting
+# any single flyctl call, retrying the check itself with backoff since
+# it hits the same API that was already flaky (mirrors verify_deployed()
+# in .github/workflows/deploy.yml).
+STATUS_OUTPUT=""
+EXIT_CODE=""
+TRIES=0
+while [ "$TRIES" -lt 6 ]; do
+  TRIES=$((TRIES + 1))
+  STATUS_OUTPUT="$("$FLY_BIN" machine status "$MACHINE_ID" --app "$FLY_APP_NAME" 2>&1 || true)"
+  if echo "$STATUS_OUTPUT" | grep -qE '^State: *destroyed'; then
+    EXIT_CODE="$(echo "$STATUS_OUTPUT" | grep -oE 'exit_code=-?[0-9]+' | head -1 | cut -d= -f2)"
+    break
+  fi
+  sleep 10
+done
 echo "$STATUS_OUTPUT"
 
-EXIT_CODE="$(echo "$STATUS_OUTPUT" | grep -oE 'exit_code=-?[0-9]+' | head -1 | cut -d= -f2)"
+if [ -z "$EXIT_CODE" ]; then
+  echo "Migration Machine $MACHINE_ID never reached a confirmed 'destroyed' state after $TRIES checks — see output above." >&2
+  exit 1
+fi
 if [ "$EXIT_CODE" != "0" ]; then
-  echo "Migration Machine exited with code ${EXIT_CODE:-unknown} — see output above." >&2
+  echo "Migration Machine exited with code $EXIT_CODE — see output above." >&2
   exit 1
 fi
 
