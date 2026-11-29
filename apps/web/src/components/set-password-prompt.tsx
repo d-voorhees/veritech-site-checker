@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { useState, type ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +17,29 @@ function clientPasswordError(password: string): string | null {
     return "Password must include at least one letter and one number.";
   }
   return null;
+}
+
+function RevealablePasswordInput({
+  fieldName,
+  ...props
+}: ComponentProps<typeof Input> & { fieldName: string }) {
+  const [visible, setVisible] = useState(false);
+  const VisibilityIcon = visible ? EyeOff : Eye;
+
+  return (
+    <div className="relative">
+      <Input {...props} type={visible ? "text" : "password"} className="pr-11" />
+      <button
+        type="button"
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+        aria-label={`${visible ? "Hide" : "Show"} ${fieldName}`}
+        aria-controls={props.id}
+        onClick={() => setVisible((previous) => !previous)}
+      >
+        <VisibilityIcon className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 export function SetPasswordPrompt() {
@@ -67,20 +91,25 @@ export function SetPasswordPrompt() {
           >
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="new-password">Password</Label>
-              <Input
+              <RevealablePasswordInput
                 id="new-password"
-                type="password"
+                fieldName="password"
+                aria-describedby="password-requirements"
                 required
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              <p id="password-requirements" className="text-sm text-muted-foreground">
+                Use at least {MIN_PASSWORD_LENGTH} characters, including at least one letter (A–Z or a–z)
+                and one number (0–9). Symbols are optional.
+              </p>
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="confirm-password">Confirm password</Label>
-              <Input
+              <RevealablePasswordInput
                 id="confirm-password"
-                type="password"
+                fieldName="password confirmation"
                 required
                 autoComplete="new-password"
                 value={confirmPassword}

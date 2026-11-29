@@ -58,3 +58,6 @@ tests/backend/manual/
 
 # Claude Code local settings (personal, not shared)
 .claude/settings.local.json
+
+# Personal infra notes (local only)
+infra-setup.md
