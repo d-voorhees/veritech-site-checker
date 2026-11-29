@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const makeFbcFromClid = (fbclid: string) =>
     `fb.1.${Date.now()}.${fbclid}`;
 
-  let fbp = getCookie(req, '_fbp') || body.fbp || makeFbp();
+  const fbp = getCookie(req, '_fbp') || body.fbp || makeFbp();
   let fbc = getCookie(req, '_fbc') || body.fbc;
   if (!fbc && body.fbclid) {
     fbc = makeFbcFromClid(body.fbclid);
